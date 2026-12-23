@@ -4,11 +4,11 @@ android {
     compileSdkVersion 10
 
     defaultConfig {
-        applicationId "com.jonasjuffinger.timelapse"
+        applicationId "com.pozsgayb.eclipsetest"
         minSdkVersion 10
         targetSdkVersion 10
-        versionCode 7
-        versionName "1.4.0"
+        versionCode 1
+        versionName "0.1"
     }
     buildTypes {
         release {
@@ -24,18 +24,20 @@ android {
 
     lintOptions {
         checkReleaseBuilds false
+        abortOnError false
     }
 }
 
 android.applicationVariants.all { variant ->
     variant.outputs.all { output ->
-        outputFileName =  "TimeLapse-${output.baseName}-${variant.versionName}.apk"
+        outputFileName = "EclipseTest-${output.baseName}-${variant.versionName}.apk"
     }
 }
 
 repositories {
-    jcenter()
+    mavenCentral()
     maven { url "https://jitpack.io" }
+    jcenter()
 }
 
 dependencies {
