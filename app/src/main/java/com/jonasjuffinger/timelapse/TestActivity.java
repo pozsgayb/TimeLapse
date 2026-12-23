@@ -51,6 +51,11 @@ public class TestActivity extends BaseActivity implements SurfaceHolder.Callback
     private final long[] gapMs = new long[SHOTS];
     private final long[] setMs = new long[SHOTS];
 
+    // learned while running
+    private int sign = 1;
+    private int strategy = 0; // 0 = adjustShutterSpeed(n), 1 = increment/decrement
+    private int stall = 0;
+
     private final Runnable nextRunnable = new Runnable() {
         public void run() { nextShot(); }
     };
@@ -190,15 +195,23 @@ public class TestActivity extends BaseActivity implements SurfaceHolder.Callback
             finishRun();
             return;
         }
-        long t0 = SystemClock.elapsedRealtime();
+        final long t0 = SystemClock.elapsedRealtime();
         try { cameraEx.getNormalCamera().stopPreview(); } catch (Throwable t) { }
-        boolean ok = applyExposure(idx);
-        long t1 = SystemClock.elapsedRealtime();
-        setMs[idx] = t1 - t0;
-        log("#" + (idx + 1) + " set " + label(idx) + " ISO" + ISO[idx]
-                + (ok ? " ok" : " FAILED") + " (" + setMs[idx] + "ms)");
-        log("   readback: " + readBack());
+        boolean isoOk = setIsoOnly(ISO[idx]);
+        log("#" + (idx + 1) + " target " + label(idx) + " ISO" + ISO[idx]
+                + (isoOk ? " (iso ok)" : " (ISO FAILED)"));
+        stall = 0;
+        seekShutter(SS_N[idx], SS_D[idx], 0, Double.NaN, new Runnable() {
+            public void run() {
+                setMs[idx] = SystemClock.elapsedRealtime() - t0;
+                log("   ready: " + readBack() + " (" + setMs[idx] + "ms total)");
+                fire();
+            }
+        });
+    }
 
+    private void fire() {
+        if (!running || cameraEx == null) return;
         triggerTime = SystemClock.elapsedRealtime();
         gapMs[idx] = (idx == 0) ? 0 : (triggerTime - lastTriggerTime);
         lastTriggerTime = triggerTime;
@@ -249,90 +262,159 @@ public class TestActivity extends BaseActivity implements SurfaceHolder.Callback
         sb = new StringBuilder("trigger gaps(ms): ");
         for (int i = 0; i < SHOTS; i++) sb.append(gapMs[i]).append(' ');
         log(sb.toString());
+        log("learned: sign=" + sign + " strategy=" + (strategy == 0 ? "adjust" : "inc/dec"));
         log("ENTER = again, MENU = exit");
         handler.post(new Runnable() {
             public void run() { saveLog(); }
         });
     }
 
-    // ---------- setting exposure (via reflection, so we learn what exists) ----------
+    // ---------- shutter speed: step, read back, correct ----------
+
+    private void seekShutter(final int n, final int d, final int attempt,
+                             final double prevErr, final Runnable done) {
+        if (!running || cameraEx == null) return;
+        final double target = (double) n / (double) d;
+        double c = readShutter();
+        if (Double.isNaN(c)) {
+            log("   cannot read shutter speed");
+            done.run();
+            return;
+        }
+        final double err = log2(target / c);   // > 0 means we need a slower speed
+        if (Math.abs(err) < 0.12) {
+            log("   shutter reached " + fmt(c));
+            done.run();
+            return;
+        }
+        if (attempt >= 8) {
+            log("   GAVE UP at " + fmt(c));
+            done.run();
+            return;
+        }
+        if (!Double.isNaN(prevErr)) {
+            if (Math.abs(err) > Math.abs(prevErr) + 0.1) {
+                sign = -sign;
+                stall = 0;
+                log("   went the wrong way -> flipping direction");
+            } else if (Math.abs(err) > Math.abs(prevErr) - 0.05) {
+                stall++;
+                if (stall >= 2 && strategy == 0) {
+                    strategy = 1;
+                    stall = 0;
+                    log("   adjust did nothing -> using increment/decrement");
+                }
+            }
+        }
+        int need = (int) Math.round(err * 3.0);
+        if (need == 0) need = (err > 0) ? 1 : -1;
+        final int cmd = sign * need;
+        log("   now " + fmt(c) + ", need " + need + " thirds, cmd " + cmd
+                + (strategy == 0 ? " (adjust)" : " (inc/dec)"));
+        try {
+            if (strategy == 0) {
+                callInt(cameraEx, "adjustShutterSpeed", cmd);
+            } else {
+                String m = (cmd > 0) ? "incrementShutterSpeed" : "decrementShutterSpeed";
+                for (int k = 0; k < Math.abs(cmd); k++) callNoArg(cameraEx, m);
+            }
+        } catch (Throwable t) {
+            log("   step error: " + t);
+        }
+        long delay = 350 + 60L * Math.abs(cmd);
+        handler.postDelayed(new Runnable() {
+            public void run() { seekShutter(n, d, attempt + 1, err, done); }
+        }, delay);
+    }
+
+    private double log2(double x) {
+        return Math.log(x) / Math.log(2.0);
+    }
+
+    private String fmt(double v) {
+        if (v >= 0.95) return String.format("%.1fs", v);
+        return "1/" + Math.round(1.0 / v);
+    }
 
     private String label(int i) {
         return SS_D[i] == 1 ? (SS_N[i] + "s") : ("1/" + SS_D[i]);
     }
 
-    private boolean applyExposure(int i) {
+    private Object readShutterPair() {
+        try {
+            Camera.Parameters params = cameraEx.getNormalCamera().getParameters();
+            CameraEx.ParametersModifier m = cameraEx.createParametersModifier(params);
+            return callObj(m, "getShutterSpeed");
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private double readShutter() {
+        try {
+            Object o = readShutterPair();
+            if (o == null) return Double.NaN;
+            Object a = o.getClass().getField("first").get(o);
+            Object b = o.getClass().getField("second").get(o);
+            double nn = ((Number) a).doubleValue();
+            double dd = ((Number) b).doubleValue();
+            if (dd == 0) return Double.NaN;
+            return nn / dd;
+        } catch (Throwable t) {
+            return Double.NaN;
+        }
+    }
+
+    private String rawPair() {
+        try {
+            Object o = readShutterPair();
+            if (o == null) return "null";
+            Object a = o.getClass().getField("first").get(o);
+            Object b = o.getClass().getField("second").get(o);
+            return a + "/" + b;
+        } catch (Throwable t) {
+            return "?";
+        }
+    }
+
+    // ---------- ISO ----------
+
+    private boolean setIsoOnly(int iso) {
         try {
             Camera cam = cameraEx.getNormalCamera();
             Camera.Parameters params = cam.getParameters();
             CameraEx.ParametersModifier m = cameraEx.createParametersModifier(params);
-            boolean s = setShutter(m, SS_N[i], SS_D[i]);
-            boolean iso = setIso(m, ISO[i]);
+            m.setISOSensitivity(iso);
             cam.setParameters(params);
-            if (!s) s = setShutter(cameraEx, SS_N[i], SS_D[i]);
-            return s && iso;
+            return true;
         } catch (Throwable t) {
-            log("apply error: " + t);
+            log("iso error: " + t);
             return false;
         }
-    }
-
-    private boolean setShutter(Object target, int n, int d) {
-        boolean sawOneArg = false;
-        for (Method me : target.getClass().getMethods()) {
-            if (!me.getName().equals("setShutterSpeed")) continue;
-            Class<?>[] p = me.getParameterTypes();
-            if (p.length == 2 && p[0] == int.class && p[1] == int.class) {
-                try {
-                    me.invoke(target, n, d);
-                    return true;
-                } catch (Throwable t) {
-                    log("setShutterSpeed(n,d) error: " + t);
-                }
-            } else if (p.length == 1) {
-                sawOneArg = true;
-            }
-        }
-        if (sawOneArg) log("only 1-arg setShutterSpeed found on " + target.getClass().getSimpleName());
-        return false;
-    }
-
-    private boolean setIso(Object target, int iso) {
-        for (Method me : target.getClass().getMethods()) {
-            if (!me.getName().equalsIgnoreCase("setISOSensitivity")) continue;
-            Class<?>[] p = me.getParameterTypes();
-            if (p.length == 1 && p[0] == int.class) {
-                try {
-                    me.invoke(target, iso);
-                    return true;
-                } catch (Throwable t) {
-                    log("setISOSensitivity error: " + t);
-                }
-            }
-        }
-        return false;
     }
 
     private String readBack() {
         try {
             Camera.Parameters params = cameraEx.getNormalCamera().getParameters();
             CameraEx.ParametersModifier m = cameraEx.createParametersModifier(params);
-            return "SS=" + call(m, "getShutterSpeed") + " ISO=" + call(m, "getISOSensitivity");
+            double s = readShutter();
+            return "SS=" + (Double.isNaN(s) ? "?" : fmt(s)) + " (raw " + rawPair() + ") ISO="
+                    + call(m, "getISOSensitivity");
         } catch (Throwable t) {
             return "error " + t;
         }
     }
 
-    // ---------- probing what this camera offers ----------
+    // ---------- probing ----------
 
     private void probe() {
         try {
             Camera.Parameters params = cameraEx.getNormalCamera().getParameters();
             CameraEx.ParametersModifier m = cameraEx.createParametersModifier(params);
             log("CameraEx: " + names(cameraEx.getClass()));
-            log("Modifier: " + names(m.getClass()));
-            log("ISO list: " + call(m, "getSupportedISOSensitivities"));
-            log("now: SS=" + call(m, "getShutterSpeed") + " ISO=" + call(m, "getISOSensitivity"));
+            double s = readShutter();
+            log("now: SS=" + (Double.isNaN(s) ? "?" : fmt(s)) + " (raw " + rawPair() + ") ISO="
+                    + call(m, "getISOSensitivity"));
         } catch (Throwable t) {
             log("probe error: " + t);
         }
@@ -342,11 +424,22 @@ public class TestActivity extends BaseActivity implements SurfaceHolder.Callback
         TreeSet<String> set = new TreeSet<String>();
         for (Method me : c.getMethods()) {
             String n = me.getName().toLowerCase();
-            if (n.contains("shutterspeed") || n.contains("iso") || n.contains("sensitiv")) {
+            if (n.contains("shutterspeed")) {
                 set.add(me.getName() + "/" + me.getParameterTypes().length);
             }
         }
         return set.toString();
+    }
+
+    // ---------- reflection helpers ----------
+
+    private Object callObj(Object target, String name) throws Exception {
+        for (Method me : target.getClass().getMethods()) {
+            if (me.getName().equals(name) && me.getParameterTypes().length == 0) {
+                return me.invoke(target);
+            }
+        }
+        return null;
     }
 
     private String call(Object target, String name) {
@@ -360,6 +453,27 @@ public class TestActivity extends BaseActivity implements SurfaceHolder.Callback
         } catch (Throwable t) {
             return "(error " + t + ")";
         }
+    }
+
+    private void callInt(Object target, String name, int v) throws Exception {
+        for (Method me : target.getClass().getMethods()) {
+            Class<?>[] p = me.getParameterTypes();
+            if (me.getName().equals(name) && p.length == 1 && p[0] == int.class) {
+                me.invoke(target, v);
+                return;
+            }
+        }
+        throw new Exception("no method " + name + "(int)");
+    }
+
+    private void callNoArg(Object target, String name) throws Exception {
+        for (Method me : target.getClass().getMethods()) {
+            if (me.getName().equals(name) && me.getParameterTypes().length == 0) {
+                me.invoke(target);
+                return;
+            }
+        }
+        throw new Exception("no method " + name + "()");
     }
 
     // ---------- logging ----------
