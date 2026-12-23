@@ -21,11 +21,18 @@ jobs:
         with:
           distribution: temurin
           java-version: '8'
-      - name: Build
+          cache: gradle
+      - name: Build (retries if a download server is busy)
         run: |
           rm -f local.properties
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
+          for i in 1 2 3 4 5; do
+            echo "=== Build attempt $i ==="
+            ./gradlew assembleDebug --stacktrace && break
+            if [ "$i" = "5" ]; then exit 1; fi
+            echo "Attempt $i failed, waiting 60 seconds..."
+            sleep 60
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: apk
