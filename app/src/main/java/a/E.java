@@ -109,6 +109,8 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
     @Override
     protected void onResume() {
         super.onResume();
+        resumeTime = SystemClock.elapsedRealtime();
+        enterArmed = false;
         cameraEx = CameraEx.open(0, null);
         cameraEx.setShutterListener(this);
         holder.addCallback(this);
@@ -164,14 +166,23 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
 
     // ---------- buttons ----------
 
-    @Override
-    protected boolean onEnterKeyDown() { return true; }
+        private boolean enterArmed = false;
+        private long resumeTime = 0;
 
-    @Override
-    protected boolean onEnterKeyUp() {
-        startSequence();
-        return true;
-    }
+        @Override
+        protected boolean onEnterKeyDown() {
+            if (SystemClock.elapsedRealtime() - resumeTime > 1000) enterArmed = true;
+            return true;
+        }
+
+        @Override
+        protected boolean onEnterKeyUp() {
+            if (enterArmed) {
+                enterArmed = false;
+                startSequence();
+            }
+            return true;
+        }
 
     @Override
     protected boolean onLeftKeyDown() { return true; }
@@ -610,7 +621,9 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
 
     private void saveLog() {
         try {
-            File f = new File(Environment.getExternalStorageDirectory(), "eclipse_test_log.txt");
+            File dir = new File(Environment.getExternalStorageDirectory(), "ECLIPSE");
+            dir.mkdirs();
+            File f = new File(dir, "LOG.TXT");
             FileWriter w = new FileWriter(f, true);
             w.write("==== run ====\n");
             for (String l : allLines) w.write(l + "\n");
