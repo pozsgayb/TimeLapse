@@ -1,4 +1,4 @@
-package com.jonasjuffinger.timelapse;
+package a;
 
 import android.graphics.Color;
 import android.hardware.Camera;
@@ -23,7 +23,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeSet;
 
-public class EclipseShooterActivity extends BaseActivity implements SurfaceHolder.Callback, CameraEx.ShutterListener {
+public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.ShutterListener {
 
     private static final int SHOTS = 5;
     private static final int[] SS_N = {1, 1, 1, 1, 2};
@@ -117,6 +117,7 @@ public class EclipseShooterActivity extends BaseActivity implements SurfaceHolde
 
         if (!probed) {
             probed = true;
+            log("BUILD 0.3 class E");
             probe();
             log("Ready. ENTER = shoot 5, MENU = exit");
         }
