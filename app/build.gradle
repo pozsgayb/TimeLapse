@@ -4,7 +4,7 @@ android {
     compileSdkVersion 10
 
     defaultConfig {
-        applicationId "com.pozsgayb.eclipsetest"
+        applicationId "com.pozsgayb.eclipsetest2"
         minSdkVersion 10
         targetSdkVersion 10
         versionCode 2
