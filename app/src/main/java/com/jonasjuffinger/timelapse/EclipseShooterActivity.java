@@ -23,7 +23,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeSet;
 
-public class TestActivity extends BaseActivity implements SurfaceHolder.Callback, CameraEx.ShutterListener {
+public class EclipseShooterActivity extends BaseActivity implements SurfaceHolder.Callback, CameraEx.ShutterListener {
 
     private static final int SHOTS = 5;
     private static final int[] SS_N = {1, 1, 1, 1, 2};
