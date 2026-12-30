@@ -614,7 +614,9 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
 
     private void refreshText() {
         StringBuilder sb = new StringBuilder();
-        int start = Math.max(0, allLines.size() - 30);
+        sb.append("[T").append(selected + 1).append(" | wait ").append(waitMs)
+          .append("ms | ").append(running ? "RUNNING" : "idle").append("]\n");
+        int start = Math.max(0, allLines.size() - 18);
         for (int i = start; i < allLines.size(); i++) sb.append(allLines.get(i)).append('\n');
         tv.setText(sb.toString());
     }
