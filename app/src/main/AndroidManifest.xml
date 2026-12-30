@@ -10,7 +10,7 @@
 
     <application
         android:icon="@drawable/icon"
-        android:label="Eclipse Test">
+        android:label="Eclipse Test v2">
         <activity
             android:name=".TestActivity"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
