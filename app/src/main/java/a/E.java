@@ -42,7 +42,8 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
             "4: Bracket 5 shots (1.0EV), base 1/60",
             "5: COMBO 3x5 shots (1.0EV), 2 cycles",
             "6: Bracket 9 shots (1.0EV), base 1/60",
-            "7: COMBO 9+5 shots (1.0EV), 2 cycles"
+            "7: COMBO 9+5 shots (1.0EV), 2 cycles",
+            "8: 3x5 shots (3.0EV) bases 1/60,1/30,1/15 x2"
     };
     private static final int CYCLES = 2;
 
@@ -65,7 +66,7 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
     private long resumeTime = 0;
     private int savedCount = 0;
 
-    private int selected = 3;
+    private int selected = 7;
     private long waitMs = 0;
 
     private Step[] plan;
@@ -76,6 +77,8 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
     private int sign = -1;
     private int strategy = 0;
     private int stall = 0;
+    private int lastCount = -1;
+    private int lastPeriod = -1;
 
     private final Runnable nextRunnable = new Runnable() {
         public void run() { nextShot(); }
@@ -150,7 +153,7 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
 
         if (!probed) {
             probed = true;
-            log("BUILD 0.9 safe combo");
+            log("BUILD 0.12 interleave");
             double s = readShutter();
             log("now: SS=" + (Double.isNaN(s) ? "?" : fmt(s)) + " (raw " + rawPair() + ")");
             probeBracket();
@@ -321,7 +324,7 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
             addBracket(p, 9, 10, 1, 60,
                     new int[]{1, 1, 1, 1, 1, 1, 1, 1, 1},
                     new int[]{1000, 500, 250, 125, 60, 30, 15, 8, 4});
-        } else {
+        } else if (test == 6) {
             for (int c = 0; c < CYCLES; c++) {
                 addBracket(p, 9, 10, 1, 250,
                         new int[]{1, 1, 1, 1, 1, 1, 1, 1, 1},
@@ -329,6 +332,18 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
                 addBracket(p, 5, 10, 1, 2,
                         new int[]{1, 1, 1, 1, 2},
                         new int[]{8, 4, 2, 1, 1});
+            }
+        } else {
+            for (int c = 0; c < CYCLES; c++) {
+                addBracket(p, 5, 30, 1, 60,
+                        new int[]{1, 1, 1, 1, 1},
+                        new int[]{4000, 500, 60, 8, 1});
+                addBracket(p, 5, 30, 1, 30,
+                        new int[]{1, 1, 1, 1, 2},
+                        new int[]{2000, 250, 30, 4, 1});
+                addBracket(p, 5, 30, 1, 15,
+                        new int[]{1, 1, 1, 1, 4},
+                        new int[]{1000, 125, 15, 2, 1});
             }
         }
         return p.toArray(new Step[p.size()]);
@@ -348,20 +363,39 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
 
     private void probeBracket() {
         try {
-            Camera cam = cameraEx.getNormalCamera();
-            Camera.Parameters params = cam.getParameters();
-            CameraEx.ParametersModifier m = cameraEx.createParametersModifier(params);
-            m.setDriveMode(CameraEx.ParametersModifier.DRIVE_MODE_BRACKET);
-            m.setBracketMode(CameraEx.ParametersModifier.BRACKET_MODE_EXPOSURE);
-            m.setExposureBracketMode(CameraEx.ParametersModifier.EXPOSURE_BRACKET_MODE_SINGLE);
-            cam.setParameters(params);
-            Camera.Parameters p2 = cam.getParameters();
-            CameraEx.ParametersModifier m2 = cameraEx.createParametersModifier(p2);
-            log("in bracket mode: nums=" + call(m2, "getSupportedNumsOfBracketPicture")
-                    + " periods=" + call(m2, "getSupportedExposureBracketPeriods")
-                    + " orders=" + call(m2, "getSupportedBracketOrders"));
+            Camera.Parameters p0 = cameraEx.getNormalCamera().getParameters();
+            CameraEx.ParametersModifier m0 = cameraEx.createParametersModifier(p0);
+            log("menu state: num=" + call(m0, "getNumOfBracketPicture")
+                    + " step=" + call(m0, "getExposureBracketPeriod")
+                    + " mode=" + call(m0, "getExposureBracketMode")
+                    + " order=" + call(m0, "getBracketOrder"));
+            writeUnsaved();
         } catch (Throwable t) {
-            log("probeBracket error: " + t);
+            log("menu state error: " + t);
+        }
+        String[] modes = {"single", "continue"};
+        int[] periods = {3, 5, 7, 10, 20, 30};
+        for (int a = 0; a < modes.length; a++) {
+            for (int b = 0; b < periods.length; b++) {
+                try {
+                    Camera cam = cameraEx.getNormalCamera();
+                    Camera.Parameters params = cam.getParameters();
+                    CameraEx.ParametersModifier m = cameraEx.createParametersModifier(params);
+                    m.setDriveMode(CameraEx.ParametersModifier.DRIVE_MODE_BRACKET);
+                    m.setBracketMode(CameraEx.ParametersModifier.BRACKET_MODE_EXPOSURE);
+                    m.setExposureBracketMode(modes[a]);
+                    m.setExposureBracketPeriod(periods[b]);
+                    cam.setParameters(params);
+                    Camera.Parameters p2 = cam.getParameters();
+                    CameraEx.ParametersModifier m2 = cameraEx.createParametersModifier(p2);
+                    log(modes[a] + " step " + periods[b] + ": counts="
+                            + call(m2, "getSupportedNumsOfBracketPicture")
+                            + " (now " + call(m2, "getNumOfBracketPicture") + ")");
+                    writeUnsaved();
+                } catch (Throwable t) {
+                    log(modes[a] + " step " + periods[b] + " error: " + t);
+                }
+            }
         }
         configureDrive(0, 0);
     }
@@ -386,7 +420,8 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
                 String sn = call(m, "getSupportedNumsOfBracketPicture");
                 log("   supported counts at step " + period + ": " + sn);
                 if (!listHas(sn, count)) {
-                    log("   (" + count + " not listed, trying anyway)");
+                    log("!! " + count + " not offered here (" + sn + ") -> not trying");
+                    return false;
                 }
                 writeUnsaved();
                 m.setNumOfBracketPicture(count);
@@ -442,6 +477,8 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
         gapMs = new long[plan.length];
         setMs = new long[plan.length];
         bStarts.clear();
+        lastCount = -1;
+        lastPeriod = -1;
         idx = -1;
         runStart = SystemClock.elapsedRealtime();
         log("==== run ====");
@@ -476,17 +513,25 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
             bStarts.add(Long.valueOf(t0 - runStart));
         }
         if (st.cfgCount >= 0) {
-            if (st.cfgCount > 0) {
-                log("   about to configure bracket " + st.cfgCount + " / step " + st.cfgPeriod);
-                writeUnsaved();
-            }
-            boolean ok = configureDrive(st.cfgCount, st.cfgPeriod);
-            log("   config took " + (SystemClock.elapsedRealtime() - t0) + "ms");
-            if (!ok) {
-                log("!! camera did not accept bracket " + st.cfgCount + " / step "
-                        + st.cfgPeriod + " -> ABORT");
-                abortRun();
-                return;
+            boolean same = st.cfgCount > 0 && st.cfgCount == lastCount
+                    && st.cfgPeriod == lastPeriod;
+            if (same) {
+                log("   bracket config unchanged, skipped");
+            } else {
+                if (st.cfgCount > 0) {
+                    log("   about to configure bracket " + st.cfgCount + " / step " + st.cfgPeriod);
+                    writeUnsaved();
+                }
+                boolean ok = configureDrive(st.cfgCount, st.cfgPeriod);
+                log("   config took " + (SystemClock.elapsedRealtime() - t0) + "ms");
+                if (!ok) {
+                    log("!! camera did not accept bracket " + st.cfgCount + " / step "
+                            + st.cfgPeriod + " -> ABORT");
+                    abortRun();
+                    return;
+                }
+                lastCount = st.cfgCount;
+                lastPeriod = st.cfgPeriod;
             }
         }
 
