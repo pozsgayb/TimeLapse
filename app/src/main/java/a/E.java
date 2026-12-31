@@ -40,7 +40,9 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
             "2: Bracket 5 shots (3.0EV), base 1/60",
             "3: Ramp 10 shots up and down",
             "4: Bracket 5 shots (1.0EV), base 1/60",
-            "5: COMBO 3x5 shots (1.0EV), 2 cycles"
+            "5: COMBO 3x5 shots (1.0EV), 2 cycles",
+            "6: Bracket 9 shots (1.0EV), base 1/60",
+            "7: COMBO 9+5 shots (1.0EV), 2 cycles"
     };
     private static final int CYCLES = 2;
 
@@ -303,7 +305,7 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
             addBracket(p, 5, 10, 1, 60,
                     new int[]{1, 1, 1, 1, 1},
                     new int[]{250, 125, 60, 30, 15});
-        } else {
+        } else if (test == 4) {
             for (int c = 0; c < CYCLES; c++) {
                 addBracket(p, 5, 10, 1, 1000,
                         new int[]{1, 1, 1, 1, 1},
@@ -314,6 +316,19 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
                 addBracket(p, 5, 10, 1, 1,
                         new int[]{1, 1, 1, 2, 4},
                         new int[]{4, 2, 1, 1, 1});
+            }
+        } else if (test == 5) {
+            addBracket(p, 9, 10, 1, 60,
+                    new int[]{1, 1, 1, 1, 1, 1, 1, 1, 1},
+                    new int[]{1000, 500, 250, 125, 60, 30, 15, 8, 4});
+        } else {
+            for (int c = 0; c < CYCLES; c++) {
+                addBracket(p, 9, 10, 1, 250,
+                        new int[]{1, 1, 1, 1, 1, 1, 1, 1, 1},
+                        new int[]{4000, 2000, 1000, 500, 250, 125, 60, 30, 15});
+                addBracket(p, 5, 10, 1, 2,
+                        new int[]{1, 1, 1, 1, 2},
+                        new int[]{8, 4, 2, 1, 1});
             }
         }
         return p.toArray(new Step[p.size()]);
@@ -358,20 +373,22 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
             Camera.Parameters params = cam.getParameters();
             CameraEx.ParametersModifier m = cameraEx.createParametersModifier(params);
             if (count > 0) {
-                String sn = call(m, "getSupportedNumsOfBracketPicture");
-                String sp = call(m, "getSupportedExposureBracketPeriods");
-                if (!listHas(sn, count)) {
-                    log("!! bracket of " + count + " shots not supported: " + sn);
-                    return false;
-                }
-                if (!listHas(sp, period)) {
-                    log("!! bracket step " + period + " not supported: " + sp);
-                    return false;
-                }
+                // step 1: bracket mode and step size first
                 m.setDriveMode(CameraEx.ParametersModifier.DRIVE_MODE_BRACKET);
                 m.setBracketMode(CameraEx.ParametersModifier.BRACKET_MODE_EXPOSURE);
                 m.setExposureBracketMode(CameraEx.ParametersModifier.EXPOSURE_BRACKET_MODE_SINGLE);
                 m.setExposureBracketPeriod(period);
+                cam.setParameters(params);
+
+                // step 2: now the number of shots
+                params = cam.getParameters();
+                m = cameraEx.createParametersModifier(params);
+                String sn = call(m, "getSupportedNumsOfBracketPicture");
+                log("   supported counts at step " + period + ": " + sn);
+                if (!listHas(sn, count)) {
+                    log("   (" + count + " not listed, trying anyway)");
+                }
+                writeUnsaved();
                 m.setNumOfBracketPicture(count);
                 try {
                     for (Method me : m.getClass().getMethods()) {
@@ -382,15 +399,21 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
                 } catch (Throwable t) {
                     log("order error: " + t);
                 }
+                try {
+                    m.setSilentShutterMode(silent);
+                } catch (Throwable t) {
+                    log("silent error: " + t);
+                }
+                cam.setParameters(params);
             } else {
                 m.setDriveMode(CameraEx.ParametersModifier.DRIVE_MODE_SINGLE);
+                try {
+                    m.setSilentShutterMode(silent);
+                } catch (Throwable t) {
+                    log("silent error: " + t);
+                }
+                cam.setParameters(params);
             }
-            try {
-                m.setSilentShutterMode(silent);
-            } catch (Throwable t) {
-                log("silent error: " + t);
-            }
-            cam.setParameters(params);
 
             Camera.Parameters p2 = cam.getParameters();
             CameraEx.ParametersModifier m2 = cameraEx.createParametersModifier(p2);
