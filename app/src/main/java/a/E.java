@@ -79,6 +79,7 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
     private int stall = 0;
     private int lastCount = -1;
     private int lastPeriod = -1;
+    private double knownLog2 = Double.NaN;
 
     private final Runnable nextRunnable = new Runnable() {
         public void run() { nextShot(); }
@@ -153,7 +154,7 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
 
         if (!probed) {
             probed = true;
-            log("BUILD 0.12 interleave");
+            log("BUILD 0.13 tracked");
             double s = readShutter();
             log("now: SS=" + (Double.isNaN(s) ? "?" : fmt(s)) + " (raw " + rawPair() + ")");
             probeBracket();
@@ -477,6 +478,7 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
         gapMs = new long[plan.length];
         setMs = new long[plan.length];
         bStarts.clear();
+        knownLog2 = Double.NaN;
         lastCount = -1;
         lastPeriod = -1;
         idx = -1;
@@ -548,7 +550,7 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
                 }
             });
         } else {
-            log("#" + (idx + 1) + " fire " + readBack());
+            log("#" + (idx + 1) + " fire");
             setMs[idx] = 0;
             fire();
         }
@@ -624,21 +626,31 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
     private void seekShutter(final int n, final int d, final int attempt,
                              final double prevErr, final Runnable done) {
         if (!running || cameraEx == null) return;
-        final double target = (double) n / (double) d;
-        double c = readShutter();
-        if (Double.isNaN(c)) {
-            log("   cannot read shutter speed");
-            done.run();
-            return;
+        final double targetLog = log2((double) n / (double) d);
+        final boolean tracked = (attempt == 0 && !Double.isNaN(knownLog2));
+        double cLog;
+        if (tracked) {
+            cLog = knownLog2;
+        } else {
+            double c = readShutter();
+            if (Double.isNaN(c)) {
+                knownLog2 = Double.NaN;
+                log("   cannot read shutter speed");
+                done.run();
+                return;
+            }
+            cLog = log2(c);
         }
-        final double err = log2(target / c);
+        final double err = targetLog - cLog;
         if (Math.abs(err) < 0.12) {
-            log("   shutter reached " + fmt(c));
+            knownLog2 = targetLog;
+            log("   shutter already at " + fmt(Math.pow(2.0, targetLog)));
             done.run();
             return;
         }
         if (attempt >= 8) {
-            log("   GAVE UP at " + fmt(c));
+            knownLog2 = Double.NaN;
+            log("   GAVE UP");
             done.run();
             return;
         }
@@ -659,8 +671,8 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
         int need = (int) Math.round(err * 3.0);
         if (need == 0) need = (err > 0) ? 1 : -1;
         final int cmd = sign * need;
-        log("   now " + fmt(c) + ", need " + need + " thirds, cmd " + cmd
-                + (strategy == 0 ? " (adjust)" : " (inc/dec)"));
+        log("   from " + fmt(Math.pow(2.0, cLog)) + (tracked ? " (tracked)" : "")
+                + ": need " + need + " thirds, cmd " + cmd);
         try {
             if (strategy == 0) {
                 callInt(cameraEx, "adjustShutterSpeed", cmd);
@@ -671,10 +683,25 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
         } catch (Throwable t) {
             log("   step error: " + t);
         }
-        long delay = 350 + 60L * Math.abs(cmd);
+        final long started = SystemClock.elapsedRealtime();
+        final long maxWait = 350 + 60L * Math.abs(cmd);
         handler.postDelayed(new Runnable() {
-            public void run() { seekShutter(n, d, attempt + 1, err, done); }
-        }, delay);
+            public void run() {
+                if (!running || cameraEx == null) return;
+                double c = readShutter();
+                boolean hit = !Double.isNaN(c) && Math.abs(log2(c) - targetLog) < 0.12;
+                long el = SystemClock.elapsedRealtime() - started;
+                if (hit) {
+                    knownLog2 = targetLog;
+                    log("   settled in " + el + "ms");
+                    done.run();
+                } else if (el >= maxWait) {
+                    seekShutter(n, d, attempt + 1, err, done);
+                } else {
+                    handler.postDelayed(this, 40);
+                }
+            }
+        }, 60);
     }
 
     private double log2(double x) {
