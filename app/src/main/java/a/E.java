@@ -39,10 +39,10 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
             "1: Bracket 3 shots (3.0EV), base 1/250",
             "2: Bracket 5 shots (3.0EV), base 1/60",
             "3: Ramp 10 shots up and down",
-            "4: Bracket 9 shots (1.0EV), base 1/60",
-            "5: COMBO 9+5 shots (1.0EV) x3 cycles"
+            "4: Bracket 5 shots (1.0EV), base 1/60",
+            "5: COMBO 3x5 shots (1.0EV), 2 cycles"
     };
-    private static final int CYCLES = 3;
+    private static final int CYCLES = 2;
 
     private final Handler handler = new Handler();
     private final List<String> allLines = new ArrayList<String>();
@@ -63,7 +63,7 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
     private long resumeTime = 0;
     private int savedCount = 0;
 
-    private int selected = 4;
+    private int selected = 3;
     private long waitMs = 0;
 
     private Step[] plan;
@@ -95,6 +95,24 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            public void uncaughtException(Thread t, Throwable e) {
+                try {
+                    writeUnsaved();
+                    File dir = new File(Environment.getExternalStorageDirectory(), "ECLIPSE");
+                    dir.mkdirs();
+                    FileWriter w = new FileWriter(new File(dir, "CRASH.TXT"), true);
+                    w.write("==== crash ====\n");
+                    java.io.PrintWriter pw = new java.io.PrintWriter(w);
+                    e.printStackTrace(pw);
+                    pw.flush();
+                    w.close();
+                } catch (Throwable x) { }
+                android.os.Process.killProcess(android.os.Process.myPid());
+                System.exit(10);
+            }
+        });
 
         FrameLayout root = new FrameLayout(this);
         surfaceView = new SurfaceView(this);
@@ -130,11 +148,13 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
 
         if (!probed) {
             probed = true;
-            log("BUILD 0.8 combo");
+            log("BUILD 0.9 safe combo");
             double s = readShutter();
             log("now: SS=" + (Double.isNaN(s) ? "?" : fmt(s)) + " (raw " + rawPair() + ")");
+            probeBracket();
             showSelection();
             log("LEFT/RIGHT test, UP/DOWN wait, FN silent, ENTER run, MENU exit");
+            writeUnsaved();
         }
     }
 
@@ -280,20 +300,55 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
                 p.add(new Step(n[i], d[i], 100, true, ms(n[i], d[i]), i == 0 ? 0 : -1, 0));
             }
         } else if (test == 3) {
-            addBracket(p, 9, 10, 1, 60,
-                    new int[]{1, 1, 1, 1, 1, 1, 1, 1, 1},
-                    new int[]{1000, 500, 250, 125, 60, 30, 15, 8, 4});
+            addBracket(p, 5, 10, 1, 60,
+                    new int[]{1, 1, 1, 1, 1},
+                    new int[]{250, 125, 60, 30, 15});
         } else {
             for (int c = 0; c < CYCLES; c++) {
-                addBracket(p, 9, 10, 1, 250,
-                        new int[]{1, 1, 1, 1, 1, 1, 1, 1, 1},
-                        new int[]{4000, 2000, 1000, 500, 250, 125, 60, 30, 15});
-                addBracket(p, 5, 10, 1, 2,
-                        new int[]{1, 1, 1, 1, 2},
-                        new int[]{8, 4, 2, 1, 1});
+                addBracket(p, 5, 10, 1, 1000,
+                        new int[]{1, 1, 1, 1, 1},
+                        new int[]{4000, 2000, 1000, 500, 250});
+                addBracket(p, 5, 10, 1, 30,
+                        new int[]{1, 1, 1, 1, 1},
+                        new int[]{125, 60, 30, 15, 8});
+                addBracket(p, 5, 10, 1, 1,
+                        new int[]{1, 1, 1, 2, 4},
+                        new int[]{4, 2, 1, 1, 1});
             }
         }
         return p.toArray(new Step[p.size()]);
+    }
+
+    private static boolean listHas(String list, int v) {
+        if (list == null) return false;
+        String[] parts = list.split("[^0-9]+");
+        for (String s : parts) {
+            if (s.length() == 0) continue;
+            try {
+                if (Integer.parseInt(s) == v) return true;
+            } catch (NumberFormatException e) { }
+        }
+        return false;
+    }
+
+    private void probeBracket() {
+        try {
+            Camera cam = cameraEx.getNormalCamera();
+            Camera.Parameters params = cam.getParameters();
+            CameraEx.ParametersModifier m = cameraEx.createParametersModifier(params);
+            m.setDriveMode(CameraEx.ParametersModifier.DRIVE_MODE_BRACKET);
+            m.setBracketMode(CameraEx.ParametersModifier.BRACKET_MODE_EXPOSURE);
+            m.setExposureBracketMode(CameraEx.ParametersModifier.EXPOSURE_BRACKET_MODE_SINGLE);
+            cam.setParameters(params);
+            Camera.Parameters p2 = cam.getParameters();
+            CameraEx.ParametersModifier m2 = cameraEx.createParametersModifier(p2);
+            log("in bracket mode: nums=" + call(m2, "getSupportedNumsOfBracketPicture")
+                    + " periods=" + call(m2, "getSupportedExposureBracketPeriods")
+                    + " orders=" + call(m2, "getSupportedBracketOrders"));
+        } catch (Throwable t) {
+            log("probeBracket error: " + t);
+        }
+        configureDrive(0, 0);
     }
 
     private boolean configureDrive(int count, int period) {
@@ -303,6 +358,16 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
             Camera.Parameters params = cam.getParameters();
             CameraEx.ParametersModifier m = cameraEx.createParametersModifier(params);
             if (count > 0) {
+                String sn = call(m, "getSupportedNumsOfBracketPicture");
+                String sp = call(m, "getSupportedExposureBracketPeriods");
+                if (!listHas(sn, count)) {
+                    log("!! bracket of " + count + " shots not supported: " + sn);
+                    return false;
+                }
+                if (!listHas(sp, period)) {
+                    log("!! bracket step " + period + " not supported: " + sp);
+                    return false;
+                }
                 m.setDriveMode(CameraEx.ParametersModifier.DRIVE_MODE_BRACKET);
                 m.setBracketMode(CameraEx.ParametersModifier.BRACKET_MODE_EXPOSURE);
                 m.setExposureBracketMode(CameraEx.ParametersModifier.EXPOSURE_BRACKET_MODE_SINGLE);
@@ -356,8 +421,9 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
         bStarts.clear();
         idx = -1;
         runStart = SystemClock.elapsedRealtime();
-        log("--- START " + TEST_NAMES[selected] + " wait " + waitMs + "ms, "
-                + plan.length + " frames ---");
+        log("==== run ====");
+        log("--- START " + TEST_NAMES[selected] + " wait " + waitMs + "ms, silent "
+                + (silent ? "ON" : "OFF") + ", " + plan.length + " frames ---");
         handler.postDelayed(nextRunnable, 300);
     }
 
@@ -387,10 +453,14 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
             bStarts.add(Long.valueOf(t0 - runStart));
         }
         if (st.cfgCount >= 0) {
+            if (st.cfgCount > 0) {
+                log("   about to configure bracket " + st.cfgCount + " / step " + st.cfgPeriod);
+                writeUnsaved();
+            }
             boolean ok = configureDrive(st.cfgCount, st.cfgPeriod);
             log("   config took " + (SystemClock.elapsedRealtime() - t0) + "ms");
             if (!ok) {
-                log("!! camera did not accept bracket " + st.cfgCount + " / period "
+                log("!! camera did not accept bracket " + st.cfgCount + " / step "
                         + st.cfgPeriod + " -> ABORT");
                 abortRun();
                 return;
@@ -664,13 +734,13 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
 
     // ---------- logging ----------
 
-    private void log(final String s) {
-        final String line = String.format("%6.2f ", (SystemClock.elapsedRealtime() - appStart) / 1000.0) + s;
+    private void log(String s) {
+        String line = String.format("%6.2f ", (SystemClock.elapsedRealtime() - appStart) / 1000.0) + s;
+        synchronized (allLines) {
+            allLines.add(line);
+        }
         handler.post(new Runnable() {
-            public void run() {
-                allLines.add(line);
-                refreshText();
-            }
+            public void run() { refreshText(); }
         });
     }
 
@@ -679,24 +749,28 @@ public class E extends BaseActivity implements SurfaceHolder.Callback, CameraEx.
         sb.append("[T").append(selected + 1).append(" | wait ").append(waitMs)
           .append("ms | silent ").append(silent ? "ON" : "OFF").append(" | ")
           .append(running ? "RUNNING" : "idle").append("]\n");
-        int start = Math.max(0, allLines.size() - 18);
-        for (int i = start; i < allLines.size(); i++) sb.append(allLines.get(i)).append('\n');
+        synchronized (allLines) {
+            int start = Math.max(0, allLines.size() - 18);
+            for (int i = start; i < allLines.size(); i++) sb.append(allLines.get(i)).append('\n');
+        }
         tv.setText(sb.toString());
     }
 
-    private void saveLog() {
+    private void writeUnsaved() {
         try {
             File dir = new File(Environment.getExternalStorageDirectory(), "ECLIPSE");
             dir.mkdirs();
-            File f = new File(dir, "LOG.TXT");
-            FileWriter w = new FileWriter(f, true);
-            w.write("==== run ====\n");
-            for (int i = savedCount; i < allLines.size(); i++) w.write(allLines.get(i) + "\n");
-            savedCount = allLines.size();
+            FileWriter w = new FileWriter(new File(dir, "LOG.TXT"), true);
+            synchronized (allLines) {
+                for (int i = savedCount; i < allLines.size(); i++) w.write(allLines.get(i) + "\n");
+                savedCount = allLines.size();
+            }
             w.close();
-            log("log saved: " + f.getAbsolutePath());
-        } catch (Throwable t) {
-            log("log save failed: " + t);
-        }
+        } catch (Throwable t) { }
+    }
+
+    private void saveLog() {
+        writeUnsaved();
+        log("log saved to ECLIPSE/LOG.TXT");
     }
 }
