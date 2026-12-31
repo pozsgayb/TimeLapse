@@ -7,8 +7,8 @@ android {
         applicationId "com.pozsgayb.eclipsetest2"
         minSdkVersion 10
         targetSdkVersion 10
-        versionCode 8
-        versionName "0.8"
+        versionCode 9
+        versionName "0.9"
     }
     buildTypes {
         release {
